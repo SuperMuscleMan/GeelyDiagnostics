@@ -47,6 +47,8 @@ internal data class VehicleRepositoryState(
 
 internal class UnifiedVehicleRepository(
     context: Context,
+    private val probe: ((CarPropertySnapshot) -> Unit)? = null,
+    private val vhalFilter: ((Int) -> Boolean)? = null,
 ) : Closeable, EcarxDataListener {
     private val appContext = context.applicationContext
     private val diagnostics = DiagnosticsRepository()
@@ -113,7 +115,7 @@ internal class UnifiedVehicleRepository(
             appendLog("ECARX", "initialization failed: ${describe(error)}", error)
         }
         try {
-            sources += VhalDataSource(appContext, profile, vhalBackend, newSession).also { it.start() }
+            sources += VhalDataSource(appContext, profile, vhalBackend, newSession, vhalFilter).also { it.start() }
         } catch (error: Throwable) {
             onParameterStatus(VehiclePropertySource.VHAL, ReadStatus.ERROR, describe(error))
             appendLog("VHAL", "initialization failed: ${describe(error)}", error)
@@ -195,11 +197,13 @@ internal class UnifiedVehicleRepository(
         section: VehicleDataSection?,
         values: List<CarPropertySnapshot>,
     ) {
+        values.forEach { probe?.invoke(it) }
         parameterStore.replaceSource(source, values, section)
     }
 
     @Synchronized
     override fun onParameterValue(value: CarPropertySnapshot) {
+        probe?.invoke(value)
         parameterStore.update(value)
     }
 
