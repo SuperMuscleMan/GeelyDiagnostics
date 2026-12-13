@@ -87,7 +87,9 @@ internal class VhalDataSource private constructor(
         try {
             gateway.connect()
             if (closed) { gateway.close(); return }
-            val configs = gateway.readConfigs().filter { propertyFilter?.invoke(it.propertyId) != false }
+            val configs = gateway.readConfigs().filter { config ->
+                propertyFilter == null || (config.readable && propertyFilter.invoke(config.propertyId))
+            }
             if (closed) return
             (if (propertyFilter == null) gateway.obd2Gateway() else null)?.let { obdGateway ->
                 if (closed) { obdGateway.close(); return }
