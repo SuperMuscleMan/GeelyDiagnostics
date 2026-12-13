@@ -4,7 +4,6 @@ import android.app.*
 import android.content.*
 import android.os.*
 import android.provider.MediaStore
-import android.view.WindowManager
 import android.widget.*
 import androidx.activity.ComponentActivity
 import com.geelydiagnostics.app.vehicle.mapping.VehicleProfile
@@ -70,6 +69,14 @@ internal class ProbeRecorder(private val context: Context, private val finished:
         if (s.sourceSignalId in setOf(0x21401DA3, 0x100100, 0x200200, 0x100A00)) {
             PowerProbeService.latest[s.sourceSignalId] = s.status.name + " / " + (raw ?: "--")
         }
+    }
+    @Synchronized fun recordStatus(ecarx: String, vhal: String) {
+        if (stopping) return
+        val row = JSONObject().put("kind", "sourceStatus")
+            .put("seq", sequence.incrementAndGet()).put("wallMs", System.currentTimeMillis())
+            .put("elapsedNs", SystemClock.elapsedRealtimeNanos())
+            .put("ecarx", ecarx).put("vhal", vhal)
+        if (!queue.offer(row.toString())) lost.incrementAndGet()
     }
     @Synchronized fun finish() { stopping = true }
     private fun writeLoop() {
@@ -137,12 +144,28 @@ class PowerProbeService : Service() {
     companion object {
         @Volatile var status = "未开始"
         @Volatile var active = false
+        @Volatile var sourceInfo = "ECARX / HIDL：未连接"
         val latest = java.util.concurrent.ConcurrentHashMap<Int,String>()
     }
     private var repository: UnifiedVehicleRepository? = null
     private var recorder: ProbeRecorder? = null
     private val handler = Handler(Looper.getMainLooper())
     private val timeout = Runnable { stopSelf() }
+    private var lastSourceInfo = ""
+    private val sourceRefresh = object : Runnable {
+        override fun run() {
+            val r = repository ?: return
+            val state = r.state.value
+            val e = state.ecarxParameterStatus.name + " / " + state.ecarxParameterDetail
+            val v = state.vhalStatus.name + " / " + state.vhalDetail
+            sourceInfo = "ECARX: " + e + "\nHIDL: " + v
+            if (sourceInfo != lastSourceInfo) {
+                lastSourceInfo = sourceInfo
+                recorder?.recordStatus(e, v)
+            }
+            handler.postDelayed(this, 1000)
+        }
+    }
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
@@ -155,9 +178,10 @@ class PowerProbeService : Service() {
             PendingIntent.FLAG_IMMUTABLE)
         startForeground(1,Notification.Builder(this,"probe").setContentTitle("L6PowerProbe")
             .setContentText("只读采集中，最长30分钟").setSmallIcon(android.R.drawable.ic_menu_info_details)
-            .setContentIntent(open).addAction(Notification.Action.Builder(null,"停止",stop).build())
+            .setContentIntent(open).addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"停止",stop).build())
             .setOngoing(true).build())
         active = true; latest.clear(); status = "连接 FS12 / HIDL..."
+        sourceInfo = "正在连接"; lastSourceInfo = ""
         try {
             val sink = ProbeRecorder(applicationContext,
                 { result -> handler.post { status = result; active = false } },
@@ -165,12 +189,14 @@ class PowerProbeService : Service() {
             recorder = sink
             repository = UnifiedVehicleRepository(applicationContext, sink::record, ProbeSignals::vhal)
             repository!!.start(VehicleProfile.FS12, VhalGatewayBackend.HIDL)
+            handler.post(sourceRefresh)
             handler.postDelayed(timeout,30*60*1000L)
         } catch(e: Throwable) { status = "连接失败：${e.message}"; stopSelf() }
         return START_NOT_STICKY
     }
     override fun onDestroy() {
         handler.removeCallbacks(timeout)
+        handler.removeCallbacks(sourceRefresh)
         runCatching { repository?.close() }
         repository = null
         recorder?.finish() ?: run { active = false }
@@ -187,7 +213,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var stop: Button
     private val refresh = object : Runnable {
         override fun run() {
-            output.text = PowerProbeService.status + "\n\n" +
+            output.text = PowerProbeService.status + "\n" + PowerProbeService.sourceInfo + "\n\n" +
                 listOf(0x21401DA3 to "厂商 RPM raw", 0x100100 to "ECARX 车速 raw",
                     0x200200 to "ECARX PRND raw", 0x100A00 to "SOC raw").joinToString("\n") {
                     it.second + " : " + (PowerProbeService.latest[it.first] ?: "--")
