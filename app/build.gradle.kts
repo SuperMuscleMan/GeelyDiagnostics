@@ -10,11 +10,11 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "com.geelydiagnostics.app"
+        applicationId = "com.geelydiagnostics.l6powerprobe"
         minSdk = 30
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.15.0"
+        versionCode = 1
+        versionName = "0.1.0"
     }
 
     buildTypes {

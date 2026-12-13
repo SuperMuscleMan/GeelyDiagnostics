@@ -23,6 +23,7 @@ internal class VhalDataSource private constructor(
     private val backend: VhalGatewayBackend,
     private val listener: VehicleParameterSink,
     dependencies: Dependencies,
+    private val propertyFilter: ((Int) -> Boolean)? = null,
 ) : VehicleParameterDataSource {
     override val source: VehiclePropertySource = VehiclePropertySource.VHAL
     private val executor = Executors.newSingleThreadExecutor { task ->
@@ -50,11 +51,13 @@ internal class VhalDataSource private constructor(
         profile: VehicleProfile,
         backend: VhalGatewayBackend,
         listener: VehicleParameterSink,
+        propertyFilter: ((Int) -> Boolean)? = null,
     ) : this(
         profile = profile,
         backend = backend,
         listener = listener,
         dependencies = productionDependencies(context, profile, backend, listener),
+        propertyFilter = propertyFilter,
     )
 
     internal constructor(
@@ -84,9 +87,11 @@ internal class VhalDataSource private constructor(
         try {
             gateway.connect()
             if (closed) { gateway.close(); return }
-            val configs = gateway.readConfigs()
+            val configs = gateway.readConfigs().filter { config ->
+                propertyFilter == null || (config.readable && propertyFilter.invoke(config.propertyId))
+            }
             if (closed) return
-            gateway.obd2Gateway()?.let { obdGateway ->
+            (if (propertyFilter == null) gateway.obd2Gateway() else null)?.let { obdGateway ->
                 if (closed) { obdGateway.close(); return }
                 val reader = Obd2Reader(obdGateway, listener::onObd2Snapshot) {
                     listener.onParameterLog(source, it)
